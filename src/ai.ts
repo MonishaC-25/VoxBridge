@@ -1,4 +1,4 @@
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import dotenv from "dotenv";
 import fs from "fs";
 
@@ -406,6 +406,7 @@ Return strictly a JSON object with this schema:
           contents: prompt,
           config: {
             responseMimeType: "application/json",
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           },
         }),
         new Promise<any>((_, reject) =>
@@ -1385,6 +1386,9 @@ export async function translateText(
         ai.models.generateContent({
           model: "gemini-4-hydrogen",
           contents: `Translate the following text accurately and naturally into language '${reg.name}' (${targetLang}):\n\n"${text}"\n\nReturn strictly and ONLY the translated text without commentary or quotation marks.`,
+          config: {
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          },
         }),
         new Promise<any>((_, reject) => setTimeout(() => reject(new Error("Timeout")), 2000)),
       ]);
@@ -1656,11 +1660,17 @@ export async function translateText(
   return { translatedText: text, targetLang, lang_code: langCode };
 }
 
+const TTS_CACHE = new Map<string, Buffer>();
+
 export async function generateNeuralTTS(
   text: string,
   gender: "female" | "male" = "female",
   _lang?: string
 ): Promise<Buffer | null> {
+  const cacheKey = `${gender}|${text}`;
+  const cached = TTS_CACHE.get(cacheKey);
+  if (cached) return cached;
+
   const ttsAi = getTtsAiClient();
   if (!ttsAi) return null;
 
@@ -1687,7 +1697,13 @@ export async function generateNeuralTTS(
 
     const base64 = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
     if (base64) {
-      return Buffer.from(base64, "base64");
+      const buf = Buffer.from(base64, "base64");
+      TTS_CACHE.set(cacheKey, buf);
+      if (TTS_CACHE.size > 100) {
+        const oldest = TTS_CACHE.keys().next().value;
+        if (oldest) TTS_CACHE.delete(oldest);
+      }
+      return buf;
     }
   } catch (err) {
     console.error("Gemini TTS synthesis failed:", err);
@@ -1835,6 +1851,7 @@ Return strictly a valid JSON object matching this schema:
           },
           config: {
             responseMimeType: "application/json",
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           },
         });
 

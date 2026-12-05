@@ -202,6 +202,12 @@
 
   /* ================= VIEW NAVIGATION (HOME <-> CHAT) ================= */
   function showHomeView() {
+    if (window.stopSpeaking) window.stopSpeaking();
+    if (activeChatAbortController) {
+      try { activeChatAbortController.abort(); } catch (e) {}
+      activeChatAbortController = null;
+    }
+    activeQuerySeq += 1;
     chatView.classList.remove("active");
     homeView.classList.add("active");
   }
@@ -549,6 +555,13 @@
   }
 
   function createNewConversation(shouldSave = true) {
+    if (window.stopSpeaking) window.stopSpeaking();
+    if (activeChatAbortController) {
+      try { activeChatAbortController.abort(); } catch (e) {}
+      activeChatAbortController = null;
+    }
+    activeQuerySeq += 1;
+
     const newId = "session_" + Date.now() + "_" + Math.random().toString(36).substring(2, 6);
     const newConv = {
       id: newId,
@@ -580,6 +593,13 @@
   }
 
   function selectConversation(id) {
+    if (window.stopSpeaking) window.stopSpeaking();
+    if (activeChatAbortController) {
+      try { activeChatAbortController.abort(); } catch (e) {}
+      activeChatAbortController = null;
+    }
+    activeQuerySeq += 1;
+
     activeConvId = id;
     saveConversations();
     renderSidebarHistory();
@@ -1122,9 +1142,27 @@
   }
 
   /* ================= SENDING MESSAGES ================= */
+  let activeChatAbortController = null;
+  let activeQuerySeq = 0;
+
   async function sendQuery(rawText, preprocessedData) {
     const text = (rawText || messageInput.value || "").trim();
-    if (!text || sendBtn.disabled) return;
+    if (!text) return;
+
+    // Immediately stop any previous response from talking before starting the new question
+    if (window.stopSpeaking) window.stopSpeaking();
+    if (currentSpeakingButton) resetAudioButton(currentSpeakingButton);
+    setVoiceStatusBar(false);
+    setVisualizerState("idle", "VOICE READY");
+
+    // Cancel any previous in-flight request so old answers never speak over the new one
+    if (activeChatAbortController) {
+      try { activeChatAbortController.abort(); } catch (e) {}
+      activeChatAbortController = null;
+    }
+    chatBox.querySelectorAll(".typing-row").forEach((el) => el.remove());
+
+    const querySeq = ++activeQuerySeq;
 
     messageInput.value = "";
     charCount.textContent = "0 / 1000";
@@ -1132,7 +1170,10 @@
     sendBtn.disabled = true;
 
     const conv = getActiveConversation();
-    if (!conv) return;
+    if (!conv) {
+      sendBtn.disabled = false;
+      return;
+    }
 
     const userMsg = {
       id: "u_" + Date.now(),
@@ -1161,11 +1202,19 @@
 
       if (!data) {
         const preferredLang = (langPicker && langPicker.value) ? langPicker.value : "";
+        const controller = new AbortController();
+        activeChatAbortController = controller;
+
         const res = await fetch("/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ message: text, name: customerName, lang: preferredLang }),
+          signal: controller.signal,
         });
+
+        if (activeChatAbortController === controller) {
+          activeChatAbortController = null;
+        }
 
         if (!res.ok) {
           throw new Error("Server error " + res.status);
@@ -1175,6 +1224,8 @@
       }
 
       typingBubble.remove();
+
+      if (querySeq !== activeQuerySeq) return;
 
       // If user input was Romanized or transliterated, update user bubble to show authentic native script!
       if (data.user_query_native && data.user_query_native.trim() && data.user_query_native !== userMsg.text) {
@@ -1222,12 +1273,16 @@
       appendMessageElement(botMsg);
       scrollToBottom();
 
-      if (window.autoSpeak !== false) {
+      if (window.autoSpeak !== false && querySeq === activeQuerySeq) {
         window.speak(data.reply, data.lang_code);
       }
     } catch (err) {
-      console.error("Chat error:", err);
       typingBubble.remove();
+      if (err && err.name === "AbortError") {
+        return;
+      }
+      if (querySeq !== activeQuerySeq) return;
+      console.error("Chat error:", err);
 
       const errMsg = {
         id: "err_" + Date.now(),
@@ -1240,8 +1295,10 @@
       appendMessageElement(errMsg);
       scrollToBottom();
     } finally {
-      sendBtn.disabled = false;
-      messageInput.focus();
+      if (querySeq === activeQuerySeq) {
+        sendBtn.disabled = false;
+        messageInput.focus();
+      }
     }
   }
 
@@ -1525,6 +1582,13 @@
   }
   if (clearConfirm) {
     clearConfirm.addEventListener("click", () => {
+      if (window.stopSpeaking) window.stopSpeaking();
+      if (activeChatAbortController) {
+        try { activeChatAbortController.abort(); } catch (e) {}
+        activeChatAbortController = null;
+      }
+      activeQuerySeq += 1;
+
       const conv = getActiveConversation();
       if (conv) {
         conv.messages = [];

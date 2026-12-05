@@ -135,14 +135,15 @@
 
   let activeAudioElement = null;
   let isExplicitlyStopped = false;
+  let speakToken = 0;
 
   /* ================= TEXT TO SPEECH (SYNTHESIS & HYBRID TTS) ================= */
   window.speak = function (text, langCode, onEnd) {
     if (window.autoSpeak === false && !onEnd) return;
 
-    isExplicitlyStopped = false;
     window.stopSpeaking();
     isExplicitlyStopped = false;
+    const myToken = ++speakToken;
 
     const cleanText = text.replace(/[*_#`~[\]]/g, "").trim();
     if (!cleanText) return;
@@ -158,7 +159,7 @@
 
     // If browser doesn't have an authentic native voice installed for this language (e.g. Telugu, Malayalam, Tamil, Kannada, Hindi, Korean, Japanese, Arabic, Bengali), use Neural Accented TTS!
     if (!voice) {
-      playStreamingTTS(cleanText, shortCode, onEnd);
+      playStreamingTTS(cleanText, shortCode, onEnd, myToken);
       return;
     }
 
@@ -175,12 +176,15 @@
 
     utterance.pitch = 1.0; // Standard natural female voice tone
     utterance.rate = window.speechRate || 1.0;
+    activeUtterance = utterance;
 
     let finished = false;
     const finishCallback = () => {
-      if (finished || isExplicitlyStopped) return;
+      if (finished || isExplicitlyStopped || myToken !== speakToken) return;
       finished = true;
-      activeUtterance = null;
+      if (activeUtterance === utterance) {
+        activeUtterance = null;
+      }
       window.dispatchEvent(
         new CustomEvent("vox-speak-end", { detail: { text: cleanText, langCode: targetLang } })
       );
@@ -189,9 +193,9 @@
         onEnd();
       }
 
-      if (window.handsFree && !isListening && !isExplicitlyStopped) {
+      if (window.handsFree && !isListening && !isExplicitlyStopped && myToken === speakToken) {
         setTimeout(() => {
-          if (window.handsFree && !isListening && !isExplicitlyStopped) {
+          if (window.handsFree && !isListening && !isExplicitlyStopped && myToken === speakToken) {
             window.startVoiceRecognition();
           }
         }, 400);
@@ -199,7 +203,10 @@
     };
 
     utterance.onstart = function () {
-      if (isExplicitlyStopped) return;
+      if (isExplicitlyStopped || myToken !== speakToken) {
+        try { if (synth) synth.cancel(); } catch (e) {}
+        return;
+      }
       activeUtterance = utterance;
       window.dispatchEvent(
         new CustomEvent("vox-speak-start", { detail: { text: cleanText, langCode: targetLang } })
@@ -209,17 +216,21 @@
     utterance.onend = finishCallback;
 
     utterance.onerror = function (err) {
-      // Do NOT trigger fallback if user explicitly clicked Stop!
-      if (isExplicitlyStopped) return;
+      // Do NOT trigger fallback if user explicitly stopped or a newer speak() started!
+      if (isExplicitlyStopped || myToken !== speakToken) return;
       console.warn("Browser speech synthesis error, falling back to neural audio:", err);
-      playStreamingTTS(cleanText, shortCode, onEnd);
+      if (activeUtterance === utterance) {
+        activeUtterance = null;
+      }
+      playStreamingTTS(cleanText, shortCode, onEnd, myToken);
     };
 
     synth.speak(utterance);
   };
 
-  function playStreamingTTS(text, langShortCode, onEnd) {
-    if (isExplicitlyStopped) return;
+  function playStreamingTTS(text, langShortCode, onEnd, token) {
+    const myToken = token !== undefined ? token : speakToken;
+    if (isExplicitlyStopped || myToken !== speakToken) return;
 
     const genderPref = (localStorage.getItem("voxbridge_voice_gender") || window.voiceGender || "female").toLowerCase();
     const ttsUrl = `/api/tts?text=${encodeURIComponent(text.substring(0, 300))}&lang=${encodeURIComponent(langShortCode)}&gender=${encodeURIComponent(genderPref)}`;
@@ -230,7 +241,7 @@
 
     let finished = false;
     const finishAudio = () => {
-      if (finished || isExplicitlyStopped) return;
+      if (finished || isExplicitlyStopped || myToken !== speakToken) return;
       finished = true;
       if (activeAudioElement === audio) {
         activeAudioElement = null;
@@ -243,9 +254,9 @@
         onEnd();
       }
 
-      if (window.handsFree && !isListening && !isExplicitlyStopped) {
+      if (window.handsFree && !isListening && !isExplicitlyStopped && myToken === speakToken) {
         setTimeout(() => {
-          if (window.handsFree && !isListening && !isExplicitlyStopped) {
+          if (window.handsFree && !isListening && !isExplicitlyStopped && myToken === speakToken) {
             window.startVoiceRecognition();
           }
         }, 400);
@@ -253,7 +264,7 @@
     };
 
     audio.onplay = function () {
-      if (isExplicitlyStopped) {
+      if (isExplicitlyStopped || myToken !== speakToken) {
         try { audio.pause(); } catch(e){}
         return;
       }
@@ -264,7 +275,7 @@
 
     audio.onended = finishAudio;
     audio.onerror = function (e) {
-      if (isExplicitlyStopped) return;
+      if (isExplicitlyStopped || myToken !== speakToken) return;
       console.warn("TTS audio streaming playback error:", e);
       finishAudio();
     };
@@ -272,7 +283,7 @@
     const playPromise = audio.play();
     if (playPromise !== undefined) {
       playPromise.catch((err) => {
-        if (!isExplicitlyStopped) {
+        if (!isExplicitlyStopped && myToken === speakToken) {
           console.warn("Audio autoplay blocked or error:", err);
           finishAudio();
         }
@@ -281,21 +292,35 @@
   }
 
   window.stopSpeaking = function () {
+    speakToken += 1;
     isExplicitlyStopped = true;
 
     if (activeAudioElement) {
       try {
+        activeAudioElement.onplay = null;
+        activeAudioElement.onended = null;
+        activeAudioElement.onerror = null;
         activeAudioElement.pause();
         activeAudioElement.currentTime = 0;
+        activeAudioElement.removeAttribute("src");
+        activeAudioElement.load();
       } catch (e) {}
       activeAudioElement = null;
+    }
+
+    if (activeUtterance) {
+      try {
+        activeUtterance.onstart = null;
+        activeUtterance.onend = null;
+        activeUtterance.onerror = null;
+      } catch (e) {}
+      activeUtterance = null;
     }
 
     if (synth && (synth.speaking || synth.pending)) {
       try {
         synth.cancel();
       } catch(e) {}
-      activeUtterance = null;
     }
 
     window.dispatchEvent(new CustomEvent("vox-speak-stop"));
@@ -407,8 +432,8 @@
               } else if (hasSpokenAudio) {
                 if (!silenceStartTime) {
                   silenceStartTime = Date.now();
-                } else if (Date.now() - silenceStartTime > 1200) {
-                  // User finished speaking! Auto-stop quickly after 1.2s of silence
+                } else if (Date.now() - silenceStartTime > 850) {
+                  // User finished speaking! Auto-stop quickly after 850ms of silence
                   clearInterval(silenceCheckInterval);
                   silenceCheckInterval = null;
                   stopMediaRecorder();
@@ -574,7 +599,7 @@
         })
       );
 
-      // Fast responsiveness: 1.1s of silence before auto-submitting
+      // Fast responsiveness: 850ms of silence before auto-submitting
       if (speechSilenceTimeout) clearTimeout(speechSilenceTimeout);
       if (liveText) {
         speechSilenceTimeout = setTimeout(() => {
@@ -583,7 +608,7 @@
               recognition.stop();
             } catch (e) {}
           }
-        }, 1100);
+        }, 850);
       }
     };
 
