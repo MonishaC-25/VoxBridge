@@ -45,7 +45,23 @@ function getAiClient(): GoogleGenAI | null {
   return null;
 }
 
-const GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
+function getTtsAiClient(): GoogleGenAI | null {
+  const key = resolveGeminiKey();
+  if (isValidGeminiKey(key)) {
+    return new GoogleGenAI({
+      apiKey: key!,
+      apiVersion: "v1beta",
+      httpOptions: {
+        headers: {
+          "User-Agent": "aistudio-build",
+        },
+      },
+    });
+  }
+  return null;
+}
+
+const GEMINI_MODELS = ["gemini-4-hydrogen", "gemini-3.1-flash-lite"];
 const GROQ_MODEL = "llama-3.3-70b-versatile";
 
 export interface AIResponseResult {
@@ -390,8 +406,6 @@ Return strictly a JSON object with this schema:
           contents: prompt,
           config: {
             responseMimeType: "application/json",
-            maxOutputTokens: 850,
-            temperature: 0.6,
           },
         }),
         new Promise<any>((_, reject) =>
@@ -1369,7 +1383,7 @@ export async function translateText(
     try {
       const response = await Promise.race([
         ai.models.generateContent({
-          model: "gemini-3.8-flash",
+          model: "gemini-4-hydrogen",
           contents: `Translate the following text accurately and naturally into language '${reg.name}' (${targetLang}):\n\n"${text}"\n\nReturn strictly and ONLY the translated text without commentary or quotation marks.`,
         }),
         new Promise<any>((_, reject) => setTimeout(() => reject(new Error("Timeout")), 2000)),
@@ -1647,15 +1661,20 @@ export async function generateNeuralTTS(
   gender: "female" | "male" = "female",
   _lang?: string
 ): Promise<Buffer | null> {
-  const ai = getAiClient();
-  if (!ai) return null;
+  const ttsAi = getTtsAiClient();
+  if (!ttsAi) return null;
 
   const voiceName = gender === "male" ? "Zephyr" : "Kore";
 
   try {
-    const response = await ai.models.generateContent({
+    const response = await ttsAi.models.generateContent({
       model: "gemini-3.8-flash-lite-tts",
-      contents: text,
+      contents: [
+        {
+          role: "user",
+          parts: [{ text }],
+        },
+      ],
       config: {
         responseModalities: ["AUDIO"],
         speechConfig: {
@@ -1686,7 +1705,7 @@ export async function transcribeAudio(
 
   // 1. Try Gemini first if there is a valid key
   if (ai && isValidGeminiKey(key)) {
-    const modelsToTry = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
+    const modelsToTry = ["gemini-3.5-transcribe", "gemini-4-hydrogen"];
     for (const model of modelsToTry) {
       try {
         console.log(`Attempting Gemini audio transcription with ${model}...`);
@@ -1781,7 +1800,7 @@ export async function transcribeAndChatAudio(
   const name = customerName?.trim() || "";
 
   if (ai && isValidGeminiKey(key)) {
-    const modelsToTry = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
+    const modelsToTry = ["gemini-4-hydrogen", "gemini-3.1-flash-lite"];
     for (const model of modelsToTry) {
       try {
         console.log(`Attempting unified audio transcribe & chat with ${model}...`);
@@ -1816,8 +1835,6 @@ Return strictly a valid JSON object matching this schema:
           },
           config: {
             responseMimeType: "application/json",
-            maxOutputTokens: 850,
-            temperature: 0.6,
           },
         });
 
