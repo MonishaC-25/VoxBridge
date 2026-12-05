@@ -1840,7 +1840,8 @@ Return strictly a valid JSON object matching this schema:
 
         const txt = response.text?.trim();
         if (txt) {
-          const parsed = JSON.parse(txt);
+          const jsonMatch = txt.match(/\{[\s\S]*\}/);
+          const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : txt);
           if (parsed.text && parsed.reply) {
             console.log(`Unified audio chat success with ${model}:`, parsed.language, parsed.text);
             return {
@@ -1867,7 +1868,11 @@ Return strictly a valid JSON object matching this schema:
   // Fallback: Transcribe first then call chat
   const transcribedText = await transcribeAudio(base64Data, mimeType);
   if (transcribedText) {
-    return processChatMessage(transcribedText, name);
+    const chatRes = await processChatMessage(transcribedText, name);
+    return {
+      ...chatRes,
+      user_query_native: chatRes.user_query_native || transcribedText,
+    };
   }
 
   return null;

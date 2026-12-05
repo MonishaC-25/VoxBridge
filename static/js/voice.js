@@ -396,18 +396,19 @@
             silenceCheckInterval = setInterval(() => {
               if (!isRecording || !analyser) return;
               analyser.getByteFrequencyData(dataArray);
-              let sum = 0;
-              for (let i = 0; i < dataArray.length; i++) sum += dataArray[i];
-              const avg = sum / dataArray.length;
+              const voiceBins = Math.min(32, dataArray.length);
+              let voiceSum = 0;
+              for (let i = 0; i < voiceBins; i++) voiceSum += dataArray[i];
+              const voiceAvg = voiceSum / voiceBins;
 
-              if (avg > 14) {
+              if (voiceAvg > 15) {
                 hasSpokenAudio = true;
                 silenceStartTime = 0;
               } else if (hasSpokenAudio) {
                 if (!silenceStartTime) {
                   silenceStartTime = Date.now();
-                } else if (Date.now() - silenceStartTime > 1100) {
-                  // User finished speaking! Auto-stop quickly after 1.1s of silence
+                } else if (Date.now() - silenceStartTime > 1200) {
+                  // User finished speaking! Auto-stop quickly after 1.2s of silence
                   clearInterval(silenceCheckInterval);
                   silenceCheckInterval = null;
                   stopMediaRecorder();
@@ -455,7 +456,7 @@
               return;
             }
 
-            const activeName = (window.voxCustomerName || "").trim();
+            const activeName = (window.voxCustomerName || localStorage.getItem("voxbridge_customer_name") || "").trim();
             fetch("/api/voice-chat", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
@@ -476,7 +477,11 @@
               })
               .catch((err) => {
                 console.warn("Audio voice-chat error:", err);
-                window.dispatchEvent(new CustomEvent("vox-listen-end", { detail: { text: "" } }));
+                window.dispatchEvent(
+                  new CustomEvent("vox-listen-error", {
+                    detail: { error: "voice-detect", message: "Could not detect speech. Please speak clearly and try again." }
+                  })
+                );
               });
           };
         };
@@ -614,12 +619,13 @@
     if (isListening || isRecording) return;
     window.stopSpeaking();
 
-    // 1. High-Speed Web Speech API for instant 0ms streaming
-    if (recognition) {
+    const preferred = (window.voiceLang && window.voiceLang.trim() !== "")
+      ? window.voiceLang.trim()
+      : "";
+
+    // 1. High-Speed Web Speech API when a specific language is manually selected
+    if (recognition && preferred) {
       try {
-        const preferred = (window.voiceLang && window.voiceLang.trim() !== "")
-          ? window.voiceLang.trim()
-          : "";
         recognition.lang = preferred;
         recognition.start();
         return;
@@ -628,7 +634,7 @@
       }
     }
 
-    // 2. Studio MediaRecorder + Gemini Neural Multilingual Acoustic Transcriber
+    // 2. Auto-detect mode (or fallback): Studio MediaRecorder + Gemini Neural Multilingual Acoustic Transcriber
     startMediaRecorder();
   };
 

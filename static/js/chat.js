@@ -105,6 +105,7 @@
       customerName = "Customer";
     }
     localStorage.setItem(CUSTOMER_NAME_KEY, customerName);
+    window.voxCustomerName = customerName;
 
     if (currentUserNameSpan) currentUserNameSpan.textContent = customerName;
     if (heroGreetingName) heroGreetingName.textContent = customerName;
