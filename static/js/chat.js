@@ -1095,6 +1095,7 @@
 
   /* ================= AUDIO PLAYBACK HANDLING ================= */
   function handleVoicePlay(button, text, langCode) {
+    if (window.unlockAudio) window.unlockAudio();
     if (button.classList.contains("speaking")) {
       window.stopSpeaking();
       resetAudioButton(button);
@@ -1149,7 +1150,8 @@
     const text = (rawText || messageInput.value || "").trim();
     if (!text) return;
 
-    // Immediately stop any previous response from talking before starting the new question
+    // Unlock mobile audio playback during user gesture and immediately stop any previous speech
+    if (window.unlockAudio) window.unlockAudio();
     if (window.stopSpeaking) window.stopSpeaking();
     if (currentSpeakingButton) resetAudioButton(currentSpeakingButton);
     setVoiceStatusBar(false);
@@ -1531,6 +1533,7 @@
 
   if (micBtn) {
     micBtn.addEventListener("click", () => {
+      if (window.unlockAudio) window.unlockAudio();
       if (window.isListening && window.isListening()) {
         window.stopVoiceRecognition();
       } else {
@@ -2330,6 +2333,14 @@
   renderSidebarHistory();
   renderActiveConversation();
   startVisualizer();
+
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", () => {
+      if (document.activeElement === messageInput) {
+        scrollToBottom();
+      }
+    });
+  }
 
   window.addEventListener("online", () => {
     showToast("🟢 Connected: Internet access restored.");

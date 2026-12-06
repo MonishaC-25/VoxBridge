@@ -228,13 +228,52 @@
     synth.speak(utterance);
   };
 
+  // Persistent audio element unlocked on user gesture (critical for iOS Safari / Android Chrome autoplay)
+  const SILENT_WAV_DATA_URI = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+  let sharedAudioElement = null;
+  let audioUnlocked = false;
+
+  window.unlockAudio = function () {
+    if (audioUnlocked) return;
+    try {
+      if (!sharedAudioElement) {
+        sharedAudioElement = new Audio();
+        sharedAudioElement.playsInline = true;
+      }
+      if (!activeAudioElement) {
+        sharedAudioElement.src = SILENT_WAV_DATA_URI;
+        sharedAudioElement.muted = true;
+        const p = sharedAudioElement.play();
+        if (p && typeof p.then === "function") {
+          p.then(() => {
+            try {
+              sharedAudioElement.pause();
+              sharedAudioElement.muted = false;
+              sharedAudioElement.currentTime = 0;
+            } catch (e) {}
+            audioUnlocked = true;
+          }).catch(() => {
+            sharedAudioElement.muted = false;
+          });
+        }
+      }
+    } catch (e) {}
+  };
+
   function playStreamingTTS(text, langShortCode, onEnd, token) {
     const myToken = token !== undefined ? token : speakToken;
     if (isExplicitlyStopped || myToken !== speakToken) return;
 
     const genderPref = (localStorage.getItem("voxbridge_voice_gender") || window.voiceGender || "female").toLowerCase();
     const ttsUrl = `/api/tts?text=${encodeURIComponent(text.substring(0, 300))}&lang=${encodeURIComponent(langShortCode)}&gender=${encodeURIComponent(genderPref)}`;
-    const audio = new Audio(ttsUrl);
+    const audio = sharedAudioElement || new Audio();
+    sharedAudioElement = audio;
+    audio.playsInline = true;
+    audio.muted = false;
+    audio.onplay = null;
+    audio.onended = null;
+    audio.onerror = null;
+    audio.src = ttsUrl;
     activeAudioElement = audio;
 
     audio.playbackRate = window.speechRate || 1.0;
@@ -382,7 +421,7 @@
 
     navigator.mediaDevices.getUserMedia({ audio: audioConstraints })
       .then((stream) => {
-        let selectedMime = "audio/webm";
+        let selectedMime = "";
         if (typeof MediaRecorder.isTypeSupported === "function") {
           if (MediaRecorder.isTypeSupported("audio/webm;codecs=opus")) {
             selectedMime = "audio/webm;codecs=opus";
@@ -390,6 +429,8 @@
             selectedMime = "audio/webm";
           } else if (MediaRecorder.isTypeSupported("audio/mp4")) {
             selectedMime = "audio/mp4";
+          } else if (MediaRecorder.isTypeSupported("audio/ogg;codecs=opus")) {
+            selectedMime = "audio/ogg;codecs=opus";
           }
         }
 
@@ -412,6 +453,9 @@
           const AudioCtx = window.AudioContext || window.webkitAudioContext;
           if (AudioCtx) {
             audioContext = new AudioCtx();
+            if (audioContext.state === "suspended") {
+              audioContext.resume().catch(() => {});
+            }
             const source = audioContext.createMediaStreamSource(stream);
             analyser = audioContext.createAnalyser();
             analyser.fftSize = 256;
